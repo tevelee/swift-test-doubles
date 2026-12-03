@@ -31,7 +31,7 @@ public final class CallbackCapture<Value>: @unchecked Sendable {
     /// Creates an empty callback capture.
     public init() {
         TestDoubleTestingContext.session?.register(
-            TestDoubleTeardownCheck(kind: .callbackCapture) { [weak self] in
+            TestDoubleTeardownCheck(kind: .pendingCallbackCapture) { [weak self] in
                 self?.teardownDiagnostic()
             }
         )

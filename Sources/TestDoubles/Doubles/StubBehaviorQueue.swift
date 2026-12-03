@@ -21,12 +21,11 @@ public final class StubBehaviorQueue: @unchecked Sendable {
         self.sequence = sequence
         interactions = CallInteractions(recorder: recorder, recording: recording)
         TestDoubleTestingContext.session?.register(
-            TestDoubleTeardownCheck(kind: .behaviorQueue) { [sequence, recorder, requirementName] in
+            TestDoubleTeardownCheck(kind: .unconsumedBehaviorQueue, owner: recorder) { [sequence, requirementName] in
                 guard let remaining = sequence.remainingAnswerCount(), remaining > 0 else {
                     return nil
                 }
-                let subject = recorder.testDoubleName.map { " for test double '\($0)'" } ?? ""
-                return "Expected every finite behavior queue\(subject) for \(requirementName) to be consumed, "
+                return "Expected every finite behavior queue for \(requirementName) to be consumed, "
                     + "but \(remaining) \(remaining == 1 ? "answer remains" : "answers remain")."
             }
         )

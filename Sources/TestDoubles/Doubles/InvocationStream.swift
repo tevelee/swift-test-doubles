@@ -55,8 +55,7 @@ private final class InvocationStreamConsumptionState: @unchecked Sendable {
         guard unreadCalls.isEmpty == false else { return nil }
 
         let count = unreadCalls.count
-        let subject = recorder.testDoubleName.map { " for test double '\($0)'" } ?? ""
-        return "Expected the invocation stream\(subject) for \(recording.name) to consume "
+        return "Expected the invocation stream for \(recording.name) to consume "
             + "every matching call, but \(count) unread "
             + "\(count == 1 ? "invocation remains" : "invocations remain")."
     }
@@ -179,7 +178,7 @@ public struct InvocationStream<Element>: AsyncSequence {
         self.consumptionState = consumptionState
         self.transform = transform
         TestDoubleTestingContext.session?.register(
-            TestDoubleTeardownCheck(kind: .invocationStream) {
+            TestDoubleTeardownCheck(kind: .unconsumedInvocationStream, owner: recorder) {
                 consumptionState.teardownDiagnostic()
             }
         )

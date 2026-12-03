@@ -5,25 +5,19 @@ import Foundation
 /// The closure form keeps generic resource controls such as `CallbackCapture`
 /// independent from the session's storage.
 final class TestDoubleTeardownCheck: @unchecked Sendable {
-    enum Kind: Hashable {
-        case behaviorQueue
-        case suspension
-        case callbackCapture
-        case testDoubleLifetime
-        case invocationStream
-        case streamController
-    }
-
-    let kind: Kind
+    let kind: TestDoubleIssue.Kind
+    private let owner: StubRecorder?
     private let diagnostic: () -> String?
 
-    init(kind: Kind, diagnostic: @escaping () -> String?) {
+    init(kind: TestDoubleIssue.Kind, owner: StubRecorder? = nil, diagnostic: @escaping () -> String?) {
         self.kind = kind
+        self.owner = owner
         self.diagnostic = diagnostic
     }
 
-    func makeDiagnostic() -> String? {
-        diagnostic()
+    func issue() -> TestDoubleIssue? {
+        guard let message = diagnostic() else { return nil }
+        return TestDoubleIssue(kind: kind, message: message, testDoubleName: owner?.testDoubleName)
     }
 }
 
@@ -101,10 +95,9 @@ final class TestDoubleFixtureDiffCheck: @unchecked Sendable {
         isAlive: @escaping () -> Bool
     ) {
         register(
-            TestDoubleTeardownCheck(kind: .testDoubleLifetime) {
+            TestDoubleTeardownCheck(kind: .escapedTestDouble, owner: recorder) {
                 guard isAlive() else { return nil }
-                let label = recorder.testDoubleName.map { " '\($0)'" } ?? ""
-                return "Test double\(label) outlived its test scope. "
+                return "Test double outlived its test scope. "
                     + "Release generated values, injected closures, and controller references "
                     + "before the scoped test returns."
             }
@@ -197,22 +190,18 @@ final class TestDoubleFixtureDiffCheck: @unchecked Sendable {
             }
             return issues
         }
-        var enabledChecks: Set<TestDoubleTeardownCheck.Kind> = []
-        if checkingUnconsumedBehaviorQueues { enabledChecks.insert(.behaviorQueue) }
-        if checkingPendingSuspensions { enabledChecks.insert(.suspension) }
-        if checkingPendingCallbackCaptures { enabledChecks.insert(.callbackCapture) }
-        if checkingEscapedTestDoubles { enabledChecks.insert(.testDoubleLifetime) }
-        if checkingUnconsumedInvocationStreams { enabledChecks.insert(.invocationStream) }
-        if checkingOpenStreamControllers { enabledChecks.insert(.streamController) }
+        var enabledChecks: Set<TestDoubleIssue.Kind> = []
+        if checkingUnconsumedBehaviorQueues { enabledChecks.insert(.unconsumedBehaviorQueue) }
+        if checkingPendingSuspensions { enabledChecks.insert(.pendingSuspension) }
+        if checkingPendingCallbackCaptures { enabledChecks.insert(.pendingCallbackCapture) }
+        if checkingEscapedTestDoubles { enabledChecks.insert(.escapedTestDouble) }
+        if checkingUnconsumedInvocationStreams { enabledChecks.insert(.unconsumedInvocationStream) }
+        if checkingOpenStreamControllers { enabledChecks.insert(.openStreamController) }
         let lifecycleIssues: [TestDoubleIssue] = teardownChecks.compactMap { teardownCheck in
             guard enabledChecks.contains(teardownCheck.kind) else {
                 return nil
             }
-            guard let diagnostic = teardownCheck.makeDiagnostic() else { return nil }
-            return TestDoubleIssue(
-                kind: issueKind(for: teardownCheck.kind),
-                message: diagnostic
-            )
+            return teardownCheck.issue()
         }
         return recorderDiagnostics + lifecycleIssues
     }
@@ -256,17 +245,6 @@ final class TestDoubleFixtureDiffCheck: @unchecked Sendable {
         let fixtureDiffChecks = fixtureDiffChecks
         lock.unlock()
         return (recorders, checks, fixtureDiffChecks)
-    }
-
-    private func issueKind(for kind: TestDoubleTeardownCheck.Kind) -> TestDoubleIssue.Kind {
-        switch kind {
-            case .behaviorQueue: .unconsumedBehaviorQueue
-            case .suspension: .pendingSuspension
-            case .callbackCapture: .pendingCallbackCapture
-            case .testDoubleLifetime: .escapedTestDouble
-            case .invocationStream: .unconsumedInvocationStream
-            case .streamController: .openStreamController
-        }
     }
 }
 

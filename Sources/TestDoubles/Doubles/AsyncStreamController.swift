@@ -33,6 +33,44 @@ private final class AsyncStreamControllerState: @unchecked Sendable {
         }
     }
 
+    func makeStream<Element>(
+        bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy,
+        owner: StubRecorder? = nil
+    ) -> (stream: AsyncStream<Element>, continuation: AsyncStream<Element>.Continuation) {
+        let pair = AsyncStream<Element>.makeStream(bufferingPolicy: bufferingPolicy)
+        pair.continuation.onTermination = { [self] termination in
+            switch termination {
+                case .cancelled: terminate(.cancelled)
+                case .finished: terminate(.finished)
+                @unknown default: terminate(.finished)
+            }
+        }
+        registerTeardown(owner: owner)
+        return pair
+    }
+
+    func makeThrowingStream<Element>(
+        bufferingPolicy: AsyncThrowingStream<Element, any Error>.Continuation.BufferingPolicy,
+        owner: StubRecorder? = nil
+    ) -> (stream: AsyncThrowingStream<Element, any Error>, continuation: AsyncThrowingStream<Element, any Error>.Continuation) {
+        let pair = AsyncThrowingStream<Element, any Error>.makeStream(bufferingPolicy: bufferingPolicy)
+        pair.continuation.onTermination = { [self] termination in
+            switch termination {
+                case .cancelled: terminate(.cancelled)
+                case .finished: terminate(.finished)
+                @unknown default: terminate(.finished)
+            }
+        }
+        registerTeardown(owner: owner)
+        return pair
+    }
+
+    private func registerTeardown(owner: StubRecorder?) {
+        TestDoubleTestingContext.session?.register(
+            TestDoubleTeardownCheck(kind: .openStreamController, owner: owner) { [self] in teardownDiagnostic() }
+        )
+    }
+
     func teardownDiagnostic() -> String? {
         let snapshot = lock.withLock { (value, configuredName) }
         guard snapshot.0 == .active else { return nil }
@@ -58,24 +96,14 @@ public final class AsyncStreamController<Element>: @unchecked Sendable {
     public init(
         bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded,
     ) {
-        let pair = AsyncStream<Element>.makeStream(bufferingPolicy: bufferingPolicy)
-        stream = pair.stream
-        continuation = pair.continuation
-        pair.continuation.onTermination = { [state] termination in
-            switch termination {
-                case .cancelled:
-                    state.terminate(.cancelled)
-                case .finished:
-                    state.terminate(.finished)
-                @unknown default:
-                    state.terminate(.finished)
-            }
-        }
-        TestDoubleTestingContext.session?.register(
-            TestDoubleTeardownCheck(kind: .streamController) { [state] in
-                state.teardownDiagnostic()
-            },
-        )
+        (stream, continuation) = state.makeStream(bufferingPolicy: bufferingPolicy)
+    }
+
+    fileprivate init(
+        bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy,
+        owner: StubRecorder
+    ) {
+        (stream, continuation) = state.makeStream(bufferingPolicy: bufferingPolicy, owner: owner)
     }
 
     /// The current lifecycle state.
@@ -125,26 +153,14 @@ public final class AsyncThrowingStreamController<Element>: @unchecked Sendable {
     public init(
         bufferingPolicy: AsyncThrowingStream<Element, any Error>.Continuation.BufferingPolicy = .unbounded,
     ) {
-        let pair = AsyncThrowingStream<Element, any Error>.makeStream(
-            bufferingPolicy: bufferingPolicy,
-        )
-        stream = pair.stream
-        continuation = pair.continuation
-        pair.continuation.onTermination = { [state] termination in
-            switch termination {
-                case .cancelled:
-                    state.terminate(.cancelled)
-                case .finished:
-                    state.terminate(.finished)
-                @unknown default:
-                    state.terminate(.finished)
-            }
-        }
-        TestDoubleTestingContext.session?.register(
-            TestDoubleTeardownCheck(kind: .streamController) { [state] in
-                state.teardownDiagnostic()
-            },
-        )
+        (stream, continuation) = state.makeThrowingStream(bufferingPolicy: bufferingPolicy)
+    }
+
+    fileprivate init(
+        bufferingPolicy: AsyncThrowingStream<Element, any Error>.Continuation.BufferingPolicy,
+        owner: StubRecorder
+    ) {
+        (stream, continuation) = state.makeThrowingStream(bufferingPolicy: bufferingPolicy, owner: owner)
     }
 
     /// The current lifecycle state.
@@ -190,7 +206,7 @@ extension CallPattern {
     public func thenStream<Element>(
         bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded,
     ) -> AsyncStreamController<Element> where Result == AsyncStream<Element> {
-        let controller = AsyncStreamController<Element>(bufferingPolicy: bufferingPolicy)
+        let controller = AsyncStreamController<Element>(bufferingPolicy: bufferingPolicy, owner: recorder)
         thenReturn(controller.stream, times: 1...)
         return controller
     }
@@ -200,7 +216,7 @@ extension CallPattern {
         bufferingPolicy: AsyncThrowingStream<Element, any Error>.Continuation.BufferingPolicy = .unbounded,
     ) -> AsyncThrowingStreamController<Element>
     where Result == AsyncThrowingStream<Element, any Error> {
-        let controller = AsyncThrowingStreamController<Element>(bufferingPolicy: bufferingPolicy)
+        let controller = AsyncThrowingStreamController<Element>(bufferingPolicy: bufferingPolicy, owner: recorder)
         thenReturn(controller.stream, times: 1...)
         return controller
     }
@@ -211,9 +227,7 @@ extension ClosureCallPattern {
     public func thenStream<Element>(
         bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded,
     ) -> AsyncStreamController<Element> where Result == AsyncStream<Element> {
-        let controller = AsyncStreamController<Element>(bufferingPolicy: bufferingPolicy)
-        thenReturn(controller.stream, times: 1...)
-        return controller
+        base.thenStream(bufferingPolicy: bufferingPolicy)
     }
 
     /// Returns a controllable throwing stream for every matching invocation.
@@ -221,9 +235,7 @@ extension ClosureCallPattern {
         bufferingPolicy: AsyncThrowingStream<Element, any Error>.Continuation.BufferingPolicy = .unbounded,
     ) -> AsyncThrowingStreamController<Element>
     where Result == AsyncThrowingStream<Element, any Error> {
-        let controller = AsyncThrowingStreamController<Element>(bufferingPolicy: bufferingPolicy)
-        thenReturn(controller.stream, times: 1...)
-        return controller
+        base.thenThrowingStream(bufferingPolicy: bufferingPolicy)
     }
 }
 
@@ -232,9 +244,7 @@ extension ThrowingClosureCallPattern {
     public func thenStream<Element>(
         bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded,
     ) -> AsyncStreamController<Element> where Result == AsyncStream<Element> {
-        let controller = AsyncStreamController<Element>(bufferingPolicy: bufferingPolicy)
-        thenReturn(controller.stream, times: 1...)
-        return controller
+        base.thenStream(bufferingPolicy: bufferingPolicy)
     }
 
     /// Returns a controllable throwing stream for every matching invocation.
@@ -242,9 +252,7 @@ extension ThrowingClosureCallPattern {
         bufferingPolicy: AsyncThrowingStream<Element, any Error>.Continuation.BufferingPolicy = .unbounded,
     ) -> AsyncThrowingStreamController<Element>
     where Result == AsyncThrowingStream<Element, any Error> {
-        let controller = AsyncThrowingStreamController<Element>(bufferingPolicy: bufferingPolicy)
-        thenReturn(controller.stream, times: 1...)
-        return controller
+        base.thenThrowingStream(bufferingPolicy: bufferingPolicy)
     }
 }
 
@@ -253,9 +261,7 @@ extension AsyncClosureCallPattern {
     public func thenStream<Element>(
         bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded,
     ) -> AsyncStreamController<Element> where Result == AsyncStream<Element> {
-        let controller = AsyncStreamController<Element>(bufferingPolicy: bufferingPolicy)
-        thenReturn(controller.stream, times: 1...)
-        return controller
+        base.thenStream(bufferingPolicy: bufferingPolicy)
     }
 
     /// Returns a controllable throwing stream for every matching invocation.
@@ -263,9 +269,7 @@ extension AsyncClosureCallPattern {
         bufferingPolicy: AsyncThrowingStream<Element, any Error>.Continuation.BufferingPolicy = .unbounded,
     ) -> AsyncThrowingStreamController<Element>
     where Result == AsyncThrowingStream<Element, any Error> {
-        let controller = AsyncThrowingStreamController<Element>(bufferingPolicy: bufferingPolicy)
-        thenReturn(controller.stream, times: 1...)
-        return controller
+        base.thenThrowingStream(bufferingPolicy: bufferingPolicy)
     }
 }
 
@@ -274,9 +278,7 @@ extension AsyncThrowingClosureCallPattern {
     public func thenStream<Element>(
         bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded,
     ) -> AsyncStreamController<Element> where Result == AsyncStream<Element> {
-        let controller = AsyncStreamController<Element>(bufferingPolicy: bufferingPolicy)
-        thenReturn(controller.stream, times: 1...)
-        return controller
+        base.thenStream(bufferingPolicy: bufferingPolicy)
     }
 
     /// Returns a controllable throwing stream for every matching invocation.
@@ -284,9 +286,7 @@ extension AsyncThrowingClosureCallPattern {
         bufferingPolicy: AsyncThrowingStream<Element, any Error>.Continuation.BufferingPolicy = .unbounded,
     ) -> AsyncThrowingStreamController<Element>
     where Result == AsyncThrowingStream<Element, any Error> {
-        let controller = AsyncThrowingStreamController<Element>(bufferingPolicy: bufferingPolicy)
-        thenReturn(controller.stream, times: 1...)
-        return controller
+        base.thenThrowingStream(bufferingPolicy: bufferingPolicy)
     }
 }
 

@@ -187,8 +187,7 @@ extension StubSuspension {
     func teardownDiagnostic() -> String? {
         let pendingCount = state.lock.withLock { state.parked.count }
         guard pendingCount > 0 else { return nil }
-        let subject = recorder.testDoubleName.map { " for test double '\($0)'" } ?? ""
-        return "Expected every suspended call\(subject) for \(method.name) to be resumed, "
+        return "Expected every suspended call for \(method.name) to be resumed, "
             + "but \(pendingCount) \(pendingCount == 1 ? "call remains parked" : "calls remain parked")."
     }
 }

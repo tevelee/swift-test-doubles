@@ -146,12 +146,12 @@ private func makeScopedSuspendedTestDoubleStub() throws -> Stub<any ScopedSuspen
         #expect(TestDoubleStrictness.strict.contains(.noOpenStreamControllers))
     }
 
-    @Test func scopeReportsOpenStreamControllers() {
+    @Test func scopeReportsOpenStreamControllers() throws {
         let session = TestDoubleSession()
-        let diagnostics = TestDoubleTestingContext.$session.withValue(session) {
+        let issues = TestDoubleTestingContext.$session.withValue(session) {
             let controller = AsyncStreamController<Int>().named("updates")
             return withExtendedLifetime(controller) {
-                session.diagnostics(
+                session.issues(
                     checkingUnusedRegistrations: false,
                     checkingUnverifiedInteractions: false,
                     checkingOpenStreamControllers: true
@@ -159,12 +159,30 @@ private func makeScopedSuspendedTestDoubleStub() throws -> Stub<any ScopedSuspen
             }
         }
 
-        #expect(
-            diagnostics.contains {
-                $0.contains("stream controller 'updates'")
-                    && $0.contains("has not been finished or cancelled")
-            }
-        )
+        let issue = try #require(issues.first)
+        #expect(issue.kind == .openStreamController)
+        #expect(issue.testDoubleName == nil)
+        #expect(issue.message.contains("stream controller 'updates' has not been finished or cancelled"))
+        #expect(issue.description == issue.message)
+    }
+
+    @Test func stubbedStreamsReportTheirDoubleNameSeparatelyFromTheControllerLabel() throws {
+        let session = TestDoubleSession()
+        let issues = TestDoubleTestingContext.$session.withValue(session) {
+            let double = ClosureDouble<Int, AsyncStream<Int>>().named("feed")
+            let controller = double.when(equal: 0).thenStream().named("updates")
+            defer { controller.finish() }
+            return session.issues(
+                checkingUnusedRegistrations: false,
+                checkingUnverifiedInteractions: false,
+                checkingOpenStreamControllers: true
+            )
+        }
+
+        let issue = try #require(issues.first)
+        #expect(issue.testDoubleName == "feed")
+        #expect(issue.message.contains("stream controller 'updates'"))
+        #expect(issue.description == "Test double 'feed':\n\(issue.message)")
     }
 
     @Test func scopeAcceptsFinishedStreamControllers() {
@@ -225,23 +243,35 @@ private func makeScopedSuspendedTestDoubleStub() throws -> Stub<any ScopedSuspen
     }
 
     @Test func scopeReportsUnconsumedFiniteBehaviorQueuesWithDoubleName() throws {
-        let session = TestDoubleSession()
-        let diagnostics = try TestDoubleTestingContext.$session.withValue(session) {
-            let stub = try makeScopedQueuedTestDoubleStub().named("retry loader")
+        let session = TestDoubleSession(automaticNamePrefix: "retry case")
+        try TestDoubleTestingContext.$session.withValue(session) {
+            let stub = try makeScopedQueuedTestDoubleStub()
             _ = stub.when { $0.nextValue() }.thenQueue(1, 2)
-            return session.diagnostics(
-                checkingUnusedRegistrations: false,
-                checkingUnverifiedInteractions: false,
-                checkingUnconsumedBehaviorQueues: true
+            func queueIssue() throws -> TestDoubleIssue {
+                let issues = session.issues(
+                    checkingUnusedRegistrations: false,
+                    checkingUnverifiedInteractions: false,
+                    checkingUnconsumedBehaviorQueues: true
+                )
+                #expect(issues.count == 1)
+                return try #require(issues.first)
+            }
+            #expect(try queueIssue().testDoubleName == "retry case double 1")
+            stub.named("retry loader")
+            let issue = try queueIssue()
+            #expect(issue.kind == .unconsumedBehaviorQueue)
+            #expect(issue.testDoubleName == "retry loader")
+            #expect(issue.message.contains("2 answers remain"))
+            #expect(issue.message.contains("retry loader") == false)
+            #expect(issue.description == "Test double 'retry loader':\n\(issue.message)")
+            #expect(
+                session.diagnostics(
+                    checkingUnusedRegistrations: false,
+                    checkingUnverifiedInteractions: false,
+                    checkingUnconsumedBehaviorQueues: true
+                ) == [issue.description]
             )
         }
-
-        #expect(
-            diagnostics.contains {
-                $0.contains("finite behavior queue for test double 'retry loader'")
-                    && $0.contains("2 answers remain")
-            }
-        )
     }
 
     @Test func scopeReportsParkedSuspensions() async throws {
@@ -264,7 +294,7 @@ private func makeScopedSuspendedTestDoubleStub() throws -> Stub<any ScopedSuspen
 
         #expect(
             diagnostics.contains {
-                $0.contains("suspended call for test double 'feed loader'")
+                $0.hasPrefix("Test double 'feed loader':\nExpected every suspended call for ")
                     && $0.contains("1 call remains parked")
             }
         )
@@ -345,7 +375,7 @@ private func makeScopedSuspendedTestDoubleStub() throws -> Stub<any ScopedSuspen
 
         #expect(
             diagnostics.contains {
-                $0.contains("Test double 'escaped loader' outlived its test scope")
+                $0.hasPrefix("Test double 'escaped loader':\nTest double outlived its test scope")
             }
         )
         withExtendedLifetime(escapedValue) {}
@@ -367,7 +397,7 @@ private func makeScopedSuspendedTestDoubleStub() throws -> Stub<any ScopedSuspen
 
         #expect(
             diagnostics.contains {
-                $0.contains("Test double 'event sink' outlived its test scope")
+                $0.hasPrefix("Test double 'event sink':\nTest double outlived its test scope")
             }
         )
         withExtendedLifetime(escapedFunction) {}
@@ -441,7 +471,7 @@ private func makeScopedSuspendedTestDoubleStub() throws -> Stub<any ScopedSuspen
                     checkingUnverifiedInteractions: false,
                     checkingUnconsumedInvocationStreams: true
                 ).contains {
-                    $0.contains("invocation stream for test double 'analytics'")
+                    $0.hasPrefix("Test double 'analytics':\nExpected the invocation stream for ")
                         && $0.contains("1 unread invocation remains")
                 }
             )

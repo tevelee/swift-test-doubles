@@ -265,7 +265,7 @@ public struct CallPattern<Result>: Sendable {
             method: method
         )
         TestDoubleTestingContext.session?.register(
-            TestDoubleTeardownCheck(kind: .suspension) { [weak suspension] in
+            TestDoubleTeardownCheck(kind: .pendingSuspension, owner: recorder) { [weak suspension] in
                 suspension?.teardownDiagnostic()
             }
         )
