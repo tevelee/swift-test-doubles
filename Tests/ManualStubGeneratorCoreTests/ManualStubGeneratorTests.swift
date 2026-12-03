@@ -288,6 +288,22 @@ import Testing
         #expect(output.contains("stub.call(message, file, line)"))
     }
 
+    @Test func trailingCommaPreservesTheLastParameterAndMethodEffects() throws {
+        let output = try render(
+            """
+            protocol Loader {
+                func load(
+                    _ transform: @escaping (Int) throws(Failure) -> String,
+                ) throws(Failure) -> String
+            }
+            """,
+            protocolName: "Loader"
+        )
+
+        #expect(output.contains("name: \"load(_:)\""))
+        #expect(output.contains("try stub.throwingCall(transform, throwing: Failure.self)"))
+    }
+
     @Test func forwardsAutoclosuresThroughTheirPosition() throws {
         let output = try render(
             """

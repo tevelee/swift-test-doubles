@@ -171,4 +171,22 @@ import TestDoubles
         #expect(aggregator.sum(Set([4, 5])) == 9)
         #expect(aggregator.sum(1 ... 3) == 6)
     }
+
+    @Test func generatedSubscriptEvidenceAndForwardingFollowTheDeclaredAccessors() {
+        let evidence = BuildGeneratedAggregatorStubConformer.compilerEvidence
+        #expect(evidence.sourceSupport.requirements.map(\.kind) == [.method, .getter, .getter, .setter])
+
+        let stub = BuildGeneratedAggregatorStub()
+        stub.when { $0[set: 10] }.thenReturn(11)
+        stub.when { $0[total: Match.any() as [Int]] }
+            .then { (numbers: any Sequence<Int>) in numbers.reduce(0, +) }
+        stub.when { $0[total: Match.any() as [Int]] = Match.any() }.thenDoNothing()
+
+        var aggregator: any BuildGeneratedAggregator = stub()
+        #expect(aggregator[set: 10] == 11)
+        #expect(aggregator[total: [1, 2]] == 3)
+        #expect(aggregator[total: Set([4, 5])] == 9)
+        aggregator[total: Set([4, 5])] = 9
+        stub.verify { $0[total: Match.any() as [Int]] = Match.equal(9) }
+    }
 }

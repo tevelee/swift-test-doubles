@@ -71,6 +71,18 @@ import Testing
         #expect(output.contains(".method(((Int) -> String).self, returning: Void.self)"))
     }
 
+    @Test func readOnlySubscriptCanUseSetAsAnArgumentLabel() throws {
+        let output = try ManualStubGenerator(
+            protocolName: "Lookup",
+            source: "protocol Lookup { subscript(set index: Int) -> Int { get } }"
+        ).render(importingTestDoubles: false)
+
+        #expect(output.contains(".subscriptGetter(indexedBy: Int.self, returning: Int.self)"))
+        #expect(output.contains(".subscriptSetter(") == false)
+        #expect(output.contains("kind: .setter") == false)
+        #expect(output.contains("subscript(set index: Int) -> Int { stub.call(index) }"))
+    }
+
     @Test func routesActorProtocolsDirectlyToTheirCompiledConformer() throws {
         let output = try ManualStubGenerator(
             protocolName: "ActorSource",

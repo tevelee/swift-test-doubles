@@ -183,21 +183,12 @@ struct SwiftProtocolDeclaration {
 }
 
 struct SwiftProtocolDeclarationScanner {
-    private struct Token {
-        enum Kind: Equatable {
-            case identifier
-            case punctuation(Character)
-        }
-
-        let kind: Kind
-        let text: String
-        let range: Range<String.Index>
-    }
+    private typealias Token = SwiftSourceLexer.Token
 
     let source: String
 
     func declarations() -> [SwiftProtocolDeclaration] {
-        let tokens = tokens()
+        let tokens = SwiftSourceLexer(source: source).tokens()
         var result = [SwiftProtocolDeclaration]()
         var tokenIndex = tokens.startIndex
 
@@ -334,7 +325,23 @@ struct SwiftProtocolDeclarationScanner {
         }
     }
 
-    private func tokens() -> [Token] {
+}
+
+struct SwiftSourceLexer {
+    struct Token {
+        enum Kind: Equatable {
+            case identifier
+            case punctuation(Character)
+        }
+
+        let kind: Kind
+        let text: String
+        let range: Range<String.Index>
+    }
+
+    let source: String
+
+    func tokens() -> [Token] {
         var result = [Token]()
         var index = source.startIndex
 

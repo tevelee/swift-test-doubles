@@ -66,4 +66,6 @@ protocol BuildGeneratedTransformer {
 
 protocol BuildGeneratedAggregator {
     func sum(_ numbers: some Sequence<Int>) -> Int
+    subscript(set index: Int) -> Int { get }
+    subscript(total numbers: some Sequence<Int>) -> Int { get set }
 }
