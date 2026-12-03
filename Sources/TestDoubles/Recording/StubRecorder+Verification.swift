@@ -46,8 +46,8 @@ extension StubRecorder {
     }
 
     func clearRecordedInvocations() {
-        let waiters = withLockedPolicy { $0.invocationLedger.clear() }
-        resumeWaiters(waiters, returning: .changed)
+        let cleared = removeFromLockedPolicy { $0.invocationLedger.clear() }
+        resumeWaiters(cleared.waiters, returning: .changed)
     }
 
     /// Returns an ordered-verification diagnostic, or `nil` after committing

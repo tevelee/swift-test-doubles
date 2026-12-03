@@ -573,7 +573,7 @@ extension StubRecorder {
         _ token: RecordedCallToken,
         outcome: RecordedCallOutcome
     ) {
-        let completion = withLockedPolicy {
+        let completion = removeFromLockedPolicy {
             $0.invocationLedger.complete(token, outcome: outcome)
         }
         for action in completion.actions {

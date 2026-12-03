@@ -88,7 +88,7 @@ extension StubRecorder {
     }
 
     func clearConfiguredBehaviors() {
-        withLockedPolicy { $0.behaviorRegistry.removeAll() }
+        removeFromLockedPolicy { $0.behaviorRegistry.removeAll() }
     }
 
     private func addEntry(

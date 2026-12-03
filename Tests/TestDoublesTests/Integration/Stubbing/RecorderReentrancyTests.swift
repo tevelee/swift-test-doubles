@@ -39,6 +39,16 @@ import TestDoubles
         func lookup(_ argument: ReentrantArgument) -> Int { stub.call(argument) }
     }
 
+    private final class ReentrantPayload: Sendable {
+        let onRelease: @Sendable () -> Void
+
+        init(onRelease: @escaping @Sendable () -> Void) {
+            self.onRelease = onRelease
+        }
+
+        deinit { onRelease() }
+    }
+
     private func registerWithReentrantCallback(_ callback: RegistrationCallback) {
         alarm(10)
         defer { alarm(0) }
@@ -56,6 +66,39 @@ import TestDoubles
     }
 
     @Suite struct RecorderReentrancyExitTests {
+        @Test func clearingBehaviorsReleasesReturnValuesOutsideTheLock() async {
+            await #expect(processExitsWith: .success) {
+                alarm(10)
+                defer { alarm(0) }
+                let double = ClosureDouble<Int, ReentrantPayload>()
+                let releases = LockedCounter()
+                double.whenAny().thenReturn(
+                    ReentrantPayload { [weak double] in
+                        precondition(double?.history.callCount == 0)
+                        releases.increment()
+                    })
+                double.clearConfiguredBehaviors()
+                precondition(releases.value == 1)
+            }
+        }
+
+        @Test func clearingHistoryReleasesArgumentsOutsideTheLock() async {
+            await #expect(processExitsWith: .success) {
+                alarm(10)
+                defer { alarm(0) }
+                let double = ClosureDouble<ReentrantPayload, Int>()
+                let releases = LockedCounter()
+                double.whenAny().thenReturn(1)
+                _ = double(
+                    ReentrantPayload { [weak double] in
+                        precondition(double?.history.callCount == 0)
+                        releases.increment()
+                    })
+                double.clearRecordedInvocations()
+                precondition(releases.value == 1)
+            }
+        }
+
         @Test func registrationDescriptionCanReadTheSameDouble() async {
             await #expect(processExitsWith: .success) {
                 registerWithReentrantCallback(.description)

@@ -356,11 +356,11 @@ struct StubBehaviorRegistry {
         revision == snapshot.revision
     }
 
-    mutating func removeAll() {
-        entriesByMethod.removeAll()
-        exactMatchIndicesByMethod.removeAll()
-        consumedEntryIndicesByMethod.removeAll()
-        revision &+= 1
+    mutating func removeAll() -> Self {
+        let removed = self
+        self = Self()
+        revision = removed.revision &+ 1
+        return removed
     }
 
     /// Marks a registration as having answered at least one call. Entries are

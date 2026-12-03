@@ -144,7 +144,7 @@ private final class WaitOutcomeRecorder: @unchecked Sendable {
             ) == nil
         )
 
-        let clearedWaiters = ledger.clear()
+        let clearedWaiters = ledger.clear().waiters
         #expect(clearedWaiters.count == 2)
         #expect(ledger.pendingWaiterCount(for: firstMethod) == 0)
         #expect(ledger.pendingWaiterCount(for: secondMethod) == 0)

@@ -70,6 +70,9 @@ typealias RecordedCallCompletionAction = () -> Void
 struct InvocationLedgerCompletionResult {
     let waiters: [InvocationLedgerWaiter]
     let actions: [RecordedCallCompletionAction]
+    /// A pending invocation removed by an earlier clear can own the last
+    /// reference to an argument when it completes.
+    var retiredCall: RecordedCall?
 }
 
 /// A recorded playback invocation or a capture-mode expectation.
@@ -510,7 +513,8 @@ struct InvocationLedger {
             }
             return InvocationLedgerCompletionResult(
                 waiters: [],
-                actions: call.completionActions
+                actions: call.completionActions,
+                retiredCall: call
             )
         }
         guard case .pending = calls[index].outcome else {
@@ -529,16 +533,17 @@ struct InvocationLedger {
         )
     }
 
-    mutating func clear() -> [InvocationLedgerWaiter] {
-        for call in calls {
+    mutating func clear() -> (calls: [RecordedCall], waiters: [InvocationLedgerWaiter]) {
+        let removed = calls
+        calls = []
+        for call in removed {
             guard let id = call.id else { continue }
             guard case .pending = call.outcome else { continue }
             clearedPendingCalls[id] = call
         }
-        calls.removeAll(keepingCapacity: true)
         verifiedCallIDs.removeAll(keepingCapacity: true)
         clearGeneration &+= 1
-        return takeAllWaiters()
+        return (removed, takeAllWaiters())
     }
 
     mutating func markVerified(_ recordedCalls: [RecordedCall]) {

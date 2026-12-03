@@ -257,6 +257,15 @@ final class StubRecorder: @unchecked Sendable {
         return try operation(&policy)
     }
 
+    /// Keep detached storage alive through unlock. Its values can run user
+    /// deinitializers that read or change this recorder.
+    @discardableResult
+    func removeFromLockedPolicy<Removed>(_ remove: (inout LockedPolicyState) -> Removed) -> Removed {
+        let removed = withLockedPolicy(remove)
+        withExtendedLifetime(removed) {}
+        return removed
+    }
+
     func resumeWaiters(
         _ waiters: [InvocationLedgerWaiter],
         returning outcome: InvocationLedgerWaitOutcome
