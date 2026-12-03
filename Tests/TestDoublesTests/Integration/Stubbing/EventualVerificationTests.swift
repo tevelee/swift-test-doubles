@@ -169,6 +169,27 @@ private actor EventualVerificationGate {
         #expect(values.values == [1, 2])
     }
 
+    @Test func clockAndCallObservingTheSameInvocationCommitOneCapture() async {
+        struct DeadlineClock: StubClock {
+            func sleep(for duration: Duration) async {
+                // Return normally when the waiter wins. This lets the deadline
+                // task finish its final count, as when sleep has already expired.
+                try? await Task.sleep(for: duration)
+            }
+        }
+
+        let stub = CompiledStub<ManualEventualVerificationServiceStub>()
+        stub.when { $0.notify(Match.any()) }.thenDoNothing()
+        stub().notify(42)
+        let values = Match.Capture<Int>()
+
+        await stub.verify(within: .seconds(60), using: DeadlineClock()) {
+            $0.notify(values.capture())
+        }
+
+        #expect(values.values == [42])
+    }
+
     @MainActor
     @Test(.timeLimit(.minutes(2)))
     func suspendedAsyncCaptureDoesNotCaptureAnotherTasksNormalCall() async throws {

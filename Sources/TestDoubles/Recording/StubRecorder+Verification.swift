@@ -5,6 +5,14 @@ struct PreparedRecordedCallMatch {
     let matcherTransaction: PreparedMatcherTransaction
 }
 
+// Each child transfers its prepared captures to the parent. Only the parent
+// commits the winning batch, and it never runs the matcher predicates again.
+private enum PreparedCallCountVerification: @unchecked Sendable {
+    case satisfied([PreparedRecordedCallMatch])
+    case timedOut(actualCount: Int)
+    case cancelled
+}
+
 extension StubRecorder {
     func forwardedCalls() -> [RecordedCall] {
         withLockedPolicy {
@@ -482,7 +490,7 @@ extension StubRecorder {
         using clock: any StubClock,
         origin: InvocationOrigin? = nil
     ) async -> EventualCallCountResult {
-        await withTaskGroup(of: EventualCallCountResult.self) { group in
+        await withTaskGroup(of: PreparedCallCountVerification.self) { group in
             group.addTask { [self] in
                 await waitForCallCountUntilCancelled(
                     recording: recording,
@@ -503,17 +511,22 @@ extension StubRecorder {
                     origin: origin
                 )
                 if matches.count >= minimumCount {
-                    commitSuccessfulVerification(of: matches)
-                    return .satisfied
+                    return .satisfied(matches)
                 }
                 return .timedOut(actualCount: matches.count)
             }
 
-            guard let result = await group.next() else {
-                return .cancelled
-            }
+            let result = await group.next()
             group.cancelAll()
-            return result
+            switch result {
+                case .satisfied(let matches):
+                    commitSuccessfulVerification(of: matches)
+                    return .satisfied
+                case .timedOut(let actualCount):
+                    return .timedOut(actualCount: actualCount)
+                case .cancelled, nil:
+                    return .cancelled
+            }
         }
     }
 
@@ -521,7 +534,7 @@ extension StubRecorder {
         recording: RecordedCall,
         minimumCount: Int,
         origin: InvocationOrigin?
-    ) async -> EventualCallCountResult {
+    ) async -> PreparedCallCountVerification {
         let method = recording.methodIndex
         let matchers = recording.resolvedMatchers
         while Task.isCancelled == false {
@@ -534,8 +547,7 @@ extension StubRecorder {
                 in: snapshot.calls
             )
             if matches.count >= minimumCount {
-                commitSuccessfulVerification(of: matches)
-                return .satisfied
+                return .satisfied(matches)
             }
             guard await waitForCall(after: snapshot.generation) == .changed else {
                 return .cancelled

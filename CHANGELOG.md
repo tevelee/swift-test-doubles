@@ -107,6 +107,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Eventual verification with a supplied clock captures each matching call
+  once, including when a call and the timeout are observed together.
 - Recording no longer traps for payload-only enum results, such as
   `enum PaymentResult { case approved(String) ... }`, or for closure arguments
   such as completion handlers. `Match.any()` and result recording fall back to
