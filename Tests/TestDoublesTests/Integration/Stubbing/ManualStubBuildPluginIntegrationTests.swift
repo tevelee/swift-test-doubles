@@ -189,4 +189,47 @@ import TestDoubles
         aggregator[total: Set([4, 5])] = 9
         stub.verify { $0[total: Match.any() as [Int]] = Match.equal(9) }
     }
+
+    @Test func actorDiamondPreservesDeclarationIdentityAndUsesACompiledActor() async {
+        let evidence = BuildGeneratedActorChildStubConformer.compilerEvidence
+        let rows = evidence.sourceSupport.requirements
+        #expect(evidence.sourceSupport.isComplete)
+        #expect(
+            rows.map { "\($0.declaringProtocol).\($0.name)#\($0.declarationIndex)" } == [
+                "BuildGeneratedActorChild.flush()#0",
+                "BuildGeneratedActorLeft.shared()#0",
+                "BuildGeneratedActorRight.shared()#0",
+                "BuildGeneratedActorRight.refresh()#1",
+                "BuildGeneratedActorBase.lookup(_:)#0",
+                "BuildGeneratedActorBase.revision#1",
+                "BuildGeneratedActorBase.revision#2"
+            ])
+        #expect(rows.map(\.kind) == [.method, .method, .method, .method, .method, .getter, .setter])
+        #expect(rows.allSatisfy { $0.runtimeEligibility == evidence.runtimeEligibility })
+
+        let stub = BuildGeneratedActorChildStub.automatic()
+        await stub.when { await $0.lookup(3) }.thenReturn(7)
+        let actor: any BuildGeneratedActorChild = stub()
+        #expect(await actor.lookup(3) == 7)
+        #expect(stub.constructionStrategy == .compiledFallback)
+        #expect(stub.runtimeFallbackReason?.description.contains("genuine actor instance") == true)
+    }
+
+    @Test func globalActorRefinementsKeepEachWitnessOnItsDeclaredActor() async {
+        let detail = BuildGeneratedDetailRouterStub()
+        await detail.when { await $0.detail() }.thenReturn(1)
+        detail.when { $0.stableID() }.thenReturn(2)
+        detail.when { $0.ordinal() }.thenReturn(3)
+        #expect(await detail().detail() == 1)
+        #expect(detail().stableID() == 2)
+        #expect(detail().ordinal() == 3)
+
+        let combined = BuildGeneratedCombinedRouterStub()
+        combined.when { $0.status() }.thenReturn(4)
+        await combined.when { await $0.stored() }.thenReturn(5)
+        await combined.when { await $0.visible() }.thenReturn(6)
+        #expect(combined().status() == 4)
+        #expect(await combined().stored() == 5)
+        #expect(await combined().visible() == 6)
+    }
 }

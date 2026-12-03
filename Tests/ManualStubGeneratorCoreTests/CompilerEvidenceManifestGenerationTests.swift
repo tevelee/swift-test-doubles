@@ -100,4 +100,35 @@ import Testing
         )
         #expect(output.contains("compiledFallbackEligibility: .compiledConformer"))
     }
+
+    @Test func batchResolvesQualifiedActorParentsAcrossFiles() throws {
+        let output = try ManualStubBatchGenerator(sources: [
+            .init(identifier: "Sources/Lookup.swift", contents: "protocol Lookup: Swift.Actor { func lookup() }", module: "Store"),
+            .init(identifier: "Client/Cache.swift", contents: "protocol Cache: Store.Lookup { func flush() }")
+        ]).render()
+
+        #expect(output.skippedProtocols.isEmpty)
+        #expect(output.source.contains("actor CacheStubConformer: Cache"))
+        let child = try #require(
+            output.source.components(separatedBy: "actor CacheStubConformer: Cache").last?
+                .components(separatedBy: "typealias CacheStub =").first)
+        #expect(child.contains("runtimeConstruction: .unavailable"))
+        #expect(child.contains("func lookup() { stub.call() }"))
+        #expect(child.contains("declaringProtocol: \"Lookup\""))
+    }
+
+    @Test func unknownParentsMakeTheVisibleReportIncomplete() throws {
+        let output = try ManualStubGenerator(
+            protocolName: "Cache",
+            source: """
+                protocol LocalActor: Actor { func actorMethod() }
+                protocol Cache: Imported.Lookup<LocalActor> { func flush() }
+                """
+        ).render()
+
+        #expect(output.contains("struct CacheStubConformer: Cache"))
+        #expect(output.contains("func actorMethod()") == false)
+        #expect(output.contains("runtimeConstruction: .automaticDiscovery"))
+        #expect(output.contains("isComplete: false"))
+    }
 }

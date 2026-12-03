@@ -26,30 +26,22 @@ package struct ManualStubGenerator {
         preservingSourceImports: Bool = true,
         additionalImports: [String] = []
     ) throws -> String {
-        let declaration = try protocolDeclaration()
-        let requirements = inheritedRequirements(of: declaration)
-        let callables = try requirements.compactMap(ManualStubRequirement.init)
-        let shape = ConformerShape(
-            protocolName: protocolName,
-            declaration: declaration,
-            associatedTypes: requirements.compactMap(AssociatedTypeDeclaration.init),
-            isClassBound: isClassBound(declaration)
-        )
+        let refinement = try ProtocolRefinement(protocolName: protocolName, source: source, knownProtocols: knownProtocols)
+        let shape = ConformerShape(protocolName: protocolName, refinement: refinement)
         let accessPrefix = restrictedAccessPrefix()
         var members = [
             "typealias StubbedProtocol = \(shape.existential)",
-            compilerEvidenceMember(
-                declaration: declaration,
-                requirements: callables,
-                allRequirementsAreCallable: requirements.count == callables.count,
-                isGeneric: shape.isGeneric
-            ),
+            compilerEvidenceMember(refinement),
             shape.storedStubMembers,
             "static func eraseToStubbedProtocol(_ conformer: \(shape.conformerType)) -> StubbedProtocol { conformer }"
         ]
-        for requirement in callables {
+        for (requirement, globalActor) in refinement.witnesses {
             let member = try forwarder(for: requirement)
-            members.append(shape.isolating(member, requirement: requirement.declaration))
+            if let globalActor, !requirement.declaresIsolation {
+                members.append("@\(globalActor) \(member)")
+            } else {
+                members.append(member)
+            }
         }
         var imports = preservingSourceImports ? sourceImportLines() : []
         imports += additionalImports.filter { imports.contains($0) == false }
@@ -72,28 +64,20 @@ package struct ManualStubGenerator {
         let expression: String?
     }
 
-    private func compilerEvidenceMember(
-        declaration: SwiftProtocolDeclaration,
-        requirements: [ManualStubRequirement],
-        allRequirementsAreCallable: Bool,
-        isGeneric: Bool
-    ) -> String {
-        // Requirements that mention an associated type have no concrete
-        // runtime description; they rely on runtime discovery.
-        let described = requirements.flatMap(sourceRequirements).map { requirement in
-            isGeneric
-                ? DescribedRequirement(name: requirement.name, kind: requirement.kind, expression: nil)
-                : requirement
-        }
-        let expressions = described.compactMap(\.expression)
-        let hasCompleteDescription =
-            allRequirementsAreCallable && expressions.count == described.count
-            && declaration.inheritedTypeNames.allSatisfy {
-                ["Actor", "AnyObject", "Sendable"].contains($0)
+    private func compilerEvidenceMember(_ refinement: ProtocolRefinement) -> String {
+        let isGeneric = !refinement.associatedTypes.isEmpty
+        let described = refinement.requirementGroups.flatMap { group in
+            group.callables.flatMap(sourceRequirements).enumerated().map { index, requirement in
+                (owner: group.declaringProtocol, index: index, requirement: requirement)
             }
+        }
+        let expressions = described.compactMap(\.requirement.expression)
+        let hasCompleteDescription =
+            !isGeneric && refinement.allRequirementsAreCallable && expressions.count == described.count
+            && refinement.isComplete && refinement.requirementGroups.count == 1
         let actorReason = "Actor protocols require a genuine actor instance."
         let runtimeConstruction: String
-        if declaration.inheritsActor {
+        if refinement.inheritsActor {
             runtimeConstruction = ".unavailable(reason: \"\(actorReason)\")"
         } else if hasCompleteDescription {
             let expressions = expressions.map { "            \($0)" }
@@ -102,18 +86,18 @@ package struct ManualStubGenerator {
         } else {
             runtimeConstruction = ".automaticDiscovery"
         }
-        let support = described.enumerated().map { index, requirement in
+        let support = described.map { owner, index, requirement in
             let runtimeEligibility: String
-            if declaration.inheritsActor {
+            if refinement.inheritsActor {
                 runtimeEligibility = ".unavailable(reason: \"\(actorReason)\")"
-            } else if requirement.expression != nil {
+            } else if !isGeneric, requirement.expression != nil {
                 runtimeEligibility = ".compilerDescribed"
             } else {
                 runtimeEligibility = ".requiresRuntimeDiscovery"
             }
             return [
                 "                StubRequirementSupport(",
-                "                    declaringProtocol: \"\(protocolName)\",",
+                "                    declaringProtocol: \"\(owner)\",",
                 "                    name: \"\(requirement.name)\",",
                 "                    kind: .\(requirement.kind),",
                 "                    declarationIndex: \(index),",
@@ -133,12 +117,13 @@ package struct ManualStubGenerator {
             "        compiledFallbackEligibility: .compiledConformer,",
             "        sourceSupport: StubSourceSupportReport(",
             "            protocolName: \"\(protocolName)\",",
+            refinement.isComplete ? nil : "            isComplete: false,",
             "            requirements: [",
             support,
             "            ]",
             "        )",
             isGeneric ? ") }" : ")"
-        ].joined(separator: "\n")
+        ].compactMap { $0 }.joined(separator: "\n")
     }
 
     private func sourceRequirements(_ requirement: ManualStubRequirement) -> [DescribedRequirement] {
@@ -240,17 +225,6 @@ package struct ManualStubGenerator {
             guard seen.insert(trimmed).inserted else { return nil }
             return trimmed
         }
-    }
-
-    private func protocolDeclaration() throws -> SwiftProtocolDeclaration {
-        guard
-            let declaration = SwiftProtocolDeclarationScanner(source: source)
-                .declarations()
-                .first(where: { $0.name == protocolName })
-        else {
-            throw ManualStubGeneratorError.protocolNotFound(protocolName)
-        }
-        return declaration
     }
 
 }

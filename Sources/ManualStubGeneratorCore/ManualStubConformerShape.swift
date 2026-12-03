@@ -31,9 +31,9 @@ struct AssociatedTypeDeclaration {
 /// How the generated conformer is declared for a protocol's shape.
 struct ConformerShape {
     let protocolName: String
-    let declaration: SwiftProtocolDeclaration
-    let associatedTypes: [AssociatedTypeDeclaration]
-    let isClassBound: Bool
+    let refinement: ProtocolRefinement
+
+    private var associatedTypes: [AssociatedTypeDeclaration] { refinement.associatedTypes }
 
     var conformerName: String { "\(protocolName)StubConformer" }
 
@@ -54,7 +54,7 @@ struct ConformerShape {
     /// The existential the conformer erases to. Primary associated types are
     /// bound to the conformer's generic parameters.
     var existential: String {
-        let primary = declaration.primaryAssociatedTypeNames
+        let primary = refinement.declaration.primaryAssociatedTypeNames
         return primary.isEmpty
             ? "any \(protocolName)"
             : "any \(protocolName)<\(primary.joined(separator: ", "))>"
@@ -68,31 +68,18 @@ struct ConformerShape {
     /// itself unisolated while each forwarded witness keeps the protocol's
     /// actor.
     var declarationPrefix: String {
-        if declaration.inheritsActor { return "actor" }
-        let kind = isClassBound ? "final class" : "struct"
-        return declaration.globalActor == nil ? kind : "nonisolated \(kind)"
+        if refinement.inheritsActor { return "actor" }
+        let kind = refinement.isClassBound ? "final class" : "struct"
+        return refinement.hasGlobalActorConstraint ? "nonisolated \(kind)" : kind
     }
 
     /// The stored stub, plus an explicit initializer where memberwise
     /// initialization is unavailable.
     var storedStubMembers: String {
-        if declaration.inheritsActor || isClassBound {
+        if refinement.inheritsActor || refinement.isClassBound {
             return "let stub: CompiledStub<\(conformerType)>\n\n"
                 + "    init(stub: CompiledStub<\(conformerType)>) { self.stub = stub }"
         }
         return "let stub: CompiledStub<Self>"
-    }
-
-    /// Applies the protocol's global actor to a forwarded witness that does
-    /// not declare its own isolation.
-    func isolating(_ member: String, requirement: String) -> String {
-        guard let actor = declaration.globalActor, declaration.inheritsActor == false else {
-            return member
-        }
-        let words = requirement.split(whereSeparator: \.isWhitespace)
-        let declaresIsolation = words.contains {
-            $0 == "nonisolated" || ($0.hasPrefix("@") && $0.hasSuffix("Actor"))
-        }
-        return declaresIsolation ? member : "@\(actor) \(member)"
     }
 }

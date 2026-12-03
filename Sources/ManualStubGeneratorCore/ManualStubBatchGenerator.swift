@@ -45,14 +45,17 @@ package struct ManualStubBatchGenerator {
         var skipped = [SkippedProtocol]()
         var declaringSourceByProtocol = [String: String]()
 
-        let knownProtocols = Dictionary(
-            sources.flatMap { SwiftProtocolDeclarationScanner(source: $0.contents).declarations() }
-                .map { ($0.name, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        for input in sources.sorted(by: { $0.identifier < $1.identifier }) {
-            let declarations = SwiftProtocolDeclarationScanner(source: input.contents)
-                .declarations()
+        let inputs = sources.sorted(by: { $0.identifier < $1.identifier }).map { input in
+            (input, SwiftProtocolDeclarationScanner(source: input.contents).declarations())
+        }
+        var knownProtocols: [String: SwiftProtocolDeclaration] = [:]
+        for (input, declarations) in inputs {
+            for declaration in declarations {
+                if knownProtocols[declaration.name] == nil { knownProtocols[declaration.name] = declaration }
+                if let module = input.module { knownProtocols["\(module).\(declaration.name)"] = declaration }
+            }
+        }
+        for (input, declarations) in inputs {
             for declaration in declarations {
                 // Another module's private protocol is not visible here.
                 if input.module != nil, declaration.isFilePrivate(in: input.contents) {
@@ -160,15 +163,7 @@ struct SwiftProtocolDeclaration {
     var primaryAssociatedTypeNames: [String] = []
     /// Attribute names written before `protocol`, without `@`.
     var attributes: [String] = []
-
-    var inheritsActor: Bool {
-        inheritedTypeNames.contains("Actor")
-    }
-
-    /// Whether the declaration itself restricts conformers to classes.
-    var isClassBound: Bool {
-        inheritedTypeNames.contains("AnyObject") || inheritedTypeNames.contains("class")
-    }
+    var isNonisolated = false
 
     /// Whether the protocol is declared `private` or `fileprivate`.
     func isFilePrivate(in source: String) -> Bool {
@@ -221,7 +216,7 @@ struct SwiftProtocolDeclarationScanner {
             let primaryAssociatedTypeNames = primaryAssociatedTypeNames(
                 in: tokens[(tokenIndex + 2) ..< openingIndex]
             )
-            let attributes = attributeNames(preceding: tokenIndex, in: tokens)
+            let modifiers = protocolModifiers(preceding: tokenIndex, in: tokens)
 
             var depth = 1
             var closingIndex = openingIndex + 1
@@ -250,7 +245,8 @@ struct SwiftProtocolDeclarationScanner {
                     ),
                     inheritedTypeNames: inheritedTypeNames,
                     primaryAssociatedTypeNames: primaryAssociatedTypeNames,
-                    attributes: attributes
+                    attributes: modifiers.attributes,
+                    isNonisolated: modifiers.isNonisolated
                 )
             )
             tokenIndex = closingIndex
@@ -272,15 +268,17 @@ struct SwiftProtocolDeclarationScanner {
 
     /// Attribute names, such as `MainActor`, written before `protocol`,
     /// skipping access and other declaration modifiers.
-    private func attributeNames(preceding index: Int, in tokens: [Token]) -> [String] {
+    private func protocolModifiers(preceding index: Int, in tokens: [Token]) -> (attributes: [String], isNonisolated: Bool) {
         let modifiers: Set<String> = [
             "public", "package", "internal", "fileprivate", "private", "open", "nonisolated"
         ]
         var attributes = [String]()
+        var isNonisolated = false
         var cursor = index - 1
         while cursor >= tokens.startIndex {
             let token = tokens[cursor]
             if token.kind == .identifier, modifiers.contains(token.text) {
+                if token.text == "nonisolated" { isNonisolated = true }
                 cursor -= 1
                 continue
             }
@@ -308,21 +306,21 @@ struct SwiftProtocolDeclarationScanner {
             }
             break
         }
-        return attributes.reversed()
+        return (attributes.reversed(), isNonisolated)
     }
 
     private func inheritedTypeNames(
         in header: ArraySlice<Token>
     ) -> [String] {
-        guard let colon = header.firstIndex(where: { $0.kind == .punctuation(":") })
-        else { return [] }
-        let inheritance = header[header.index(after: colon)...]
-            .prefix { token in
-                token.kind != .identifier || token.text != "where"
-            }
-        return inheritance.compactMap { token in
-            token.kind == .identifier ? token.text : nil
+        let declaration = header.prefix { $0.text != "where" }
+        guard let colon = declaration.firstIndex(where: { $0.kind == .punctuation(":") }) else { return [] }
+        let inheritance = declaration[(colon + 1)...].map(\.text).joined()
+        // Only the nominal parent supplies inherited requirements. A type used
+        // inside its generic arguments is not another parent of this protocol.
+        return splitTopLevel(inheritance, on: ",").flatMap { parent in
+            splitTopLevel(parent, on: "&").map { String($0.prefix(while: { $0 != "<" })) }
         }
+
     }
 
 }

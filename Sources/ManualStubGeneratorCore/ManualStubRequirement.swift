@@ -12,6 +12,7 @@ struct ManualStubRequirement {
     let effects: Effects
     let hasSetter: Bool
     let isGeneric: Bool
+    let declaresIsolation: Bool
 
     init?(_ source: String) throws {
         let tokens = SwiftSourceLexer(source: source).tokens()
@@ -23,7 +24,13 @@ struct ManualStubRequirement {
             .unsupportedRequirement(requirement: source, reason: reason)
         }
 
-        if tokens[..<keyword].contains(where: { $0.text == "static" || $0.text == "class" }) {
+        let modifiers = tokens[..<keyword]
+        declaresIsolation =
+            modifiers.contains { $0.text == "nonisolated" }
+            || zip(modifiers, modifiers.dropFirst()).contains { prefix, name in
+                prefix.text == "@" && name.text.hasSuffix("Actor")
+            }
+        if modifiers.contains(where: { $0.text == "static" || $0.text == "class" }) {
             throw unsupported("static requirements need shared process state and are unsafe in parallel tests")
         }
         switch tokens[keyword].text {

@@ -385,6 +385,36 @@ import Testing
         #expect(output.contains("@MainActor nonisolated") == false)
     }
 
+    @Test func inheritedGlobalActorOnlyAppliesToItsOwnWitnesses() throws {
+        let output = try render(
+            """
+            @MainActor protocol Parent {
+                func shared() -> Int
+                func load() -> Int
+            }
+            protocol Plain {
+                func shared() -> Int
+                func identity() -> Int
+            }
+            protocol Middle: Parent {}
+            protocol Child: Middle, Plain {
+                func write(_ value: Int)
+                nonisolated func ordinal() -> Int
+                @StoreActor func store()
+            }
+            """,
+            protocolName: "Child"
+        )
+
+        #expect(output.contains("nonisolated struct ChildStubConformer"))
+        #expect(output.contains("@MainActor func write("))
+        #expect(output.contains("@MainActor func load("))
+        #expect(output.contains("@MainActor func shared(") == false)
+        #expect(output.contains("@MainActor func identity(") == false)
+        #expect(output.contains("@MainActor nonisolated") == false)
+        #expect(output.contains("@MainActor @StoreActor") == false)
+    }
+
     @Test func associatedTypesGenerateGenericConformers() throws {
         let output = try render(
             """

@@ -69,3 +69,43 @@ protocol BuildGeneratedAggregator {
     subscript(set index: Int) -> Int { get }
     subscript(total numbers: some Sequence<Int>) -> Int { get set }
 }
+
+protocol BuildGeneratedActorBase: Actor {
+    func lookup(_ key: Int) -> Int
+    var revision: Int { get set }
+}
+
+protocol BuildGeneratedActorLeft: BuildGeneratedActorBase {
+    func shared() -> Int
+}
+
+protocol BuildGeneratedActorRight: BuildGeneratedActorBase {
+    func shared() -> Int
+    func refresh()
+}
+
+protocol BuildGeneratedActorChild: BuildGeneratedActorLeft, BuildGeneratedActorRight {
+    func flush()
+}
+
+protocol BuildGeneratedPlainRouter {
+    func stableID() -> Int
+}
+
+protocol BuildGeneratedDetailRouter: BuildGeneratedRouter, BuildGeneratedPlainRouter {
+    func detail() -> Int
+    nonisolated func ordinal() -> Int
+}
+
+@globalActor actor BuildGeneratedStoreActor {
+    static let shared = BuildGeneratedStoreActor()
+}
+
+@BuildGeneratedStoreActor protocol BuildGeneratedStore {
+    func stored() -> Int
+    @MainActor func visible() -> Int
+}
+
+protocol BuildGeneratedCombinedRouter: BuildGeneratedDetailRouter, BuildGeneratedStore {
+    func status() -> Int
+}
