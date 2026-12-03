@@ -2,19 +2,6 @@ import InternalRuntimeContract
 import Foundation
 import IssueReporting
 
-extension RuntimeArgumentCalibration {
-    fileprivate func matchesPlaceholderBytes(of argument: Any) -> Bool {
-        if type == FunctionPlaceholderCalibration.self {
-            return RuntimeStubFactory.isFunctionType(Swift.type(of: argument))
-        }
-        func matches<Value>(_ value: Value) -> Bool {
-            guard let expected = bytes(for: Value.self) else { return false }
-            return withUnsafeBytes(of: value) { Array($0) } == expected
-        }
-        return _openExistential(argument, do: matches)
-    }
-}
-
 extension StubRecorder {
     func dispatchTyped<Result>(
         manualMethod: ManualMethod,
@@ -605,70 +592,10 @@ extension StubRecorder {
     }
 
     private func recordPlaceholder(method: Int, name: String, args: [Any]) {
-        let recording = MatcherContext.takeRecording(argumentCount: args.count)
-        var matchers = recording.matchers
-        var matcherPositionsWereInferred = false
         let runtimeMethod = runtimeMethod(for: method)
-        if matchers.isEmpty == false,
-            let runtimeMethod,
-            runtimeMethod.argumentIsVariadic.contains(true)
-        {
-            matchers = variadicMatchers(
-                from: matchers,
-                arguments: args,
-                method: runtimeMethod
-            )
-        }
-        if runtimeMethod?.argumentIsAutoclosure.contains(true) == true,
-            matchers.count != args.count
-        {
-            fatalError(
-                "[TestDoubles] Recording \(name) has an @autoclosure argument whose "
-                    + "Match expression was not captured. An @autoclosure defers its "
-                    + "body until the implementation invokes it, after TestDoubles must "
-                    + "record the call. Create a closure-typed Match expression before "
-                    + "the invocation inside the recording closure, then invoke that matcher "
-                    + "inside the autoclosure. For example, declare a closure placeholder "
-                    + "and `let matcher = Match.any(using: placeholder)` before returning "
-                    + "$0.requirement(matcher())."
-            )
-        }
-        if matchers.isEmpty == false,
-            matchers.count != args.count,
-            runtimeMethod?.argumentIsVariadic.contains(true) != true,
-            let resolved = mixedLiteralMatchers(
-                matchers: matchers,
-                calibrations: recording.calibrations,
-                arguments: args
-            )
-        {
-            matchers = resolved
-            matcherPositionsWereInferred = true
-        }
-        if matchers.isEmpty == false, matchers.count != args.count {
-            let variadicGuidance =
-                runtimeMethod?.argumentIsVariadic.contains(true) == true
-                ? " A variadic parameter is one array at runtime; write one Match expression for each element in the recorded call, or end the elements with Match.anyVariadic() to accept any number of further elements."
-                : ""
-            fatalError(
-                "[TestDoubles] Recording \(name) used \(matchers.count) Match expression(s) for "
-                    + "\(args.count) argument(s), but their positions could not be determined safely. "
-                    + "Rewrite each pinned literal with Match.equal(_:) or Match.identical(to:) so "
-                    + "every argument has an explicit Match expression.\(variadicGuidance)"
-            )
-        }
-        if runtimeMethod?.kind == .setter,
-            args.count > 1,
-            matchers.count == args.count,
-            matcherPositionsWereInferred == false,
-            let valueMatcher = matchers.last
-        {
-            // Swift evaluates a subscript assignment's index expressions
-            // before its new-value expression, while the setter witness ABI
-            // passes [newValue, indices...]. Keep captured matchers aligned
-            // with the decoded runtime argument order.
-            matchers = [valueMatcher] + Array(matchers.dropLast())
-        }
+        let matchers = MatcherContext.takeRecording().resolve(
+            for: runtimeMethod, name: name, arguments: args
+        )
         StubCaptureCoordinator.append(
             RecordedCall(
                 methodIndex: method,
@@ -683,109 +610,6 @@ extension StubRecorder {
             ),
             to: self
         )
-    }
-
-    /// Resolves a partial matcher list only when its placeholder values have
-    /// one unique assignment to the decoded runtime arguments. A collision is
-    /// intentionally rejected: guessing would silently install a matcher at
-    /// the wrong argument position.
-    private func mixedLiteralMatchers(
-        matchers: [ParameterMatcher],
-        calibrations: [RuntimeArgumentCalibration],
-        arguments: [Any]
-    ) -> [ParameterMatcher]? {
-        guard matchers.count == calibrations.count else { return nil }
-
-        let candidates = calibrations.map { calibration in
-            arguments.indices.filter {
-                calibration.matchesPlaceholderBytes(of: arguments[$0])
-            }
-        }
-        guard candidates.allSatisfy({ $0.isEmpty == false }) else { return nil }
-
-        func completeAssignment(
-            excluding excludedEdge: (matcher: Int, argument: Int)? = nil
-        ) -> [Int]? {
-            var argumentOwners = [Int?](repeating: nil, count: arguments.count)
-
-            func assign(_ matcherIndex: Int, visited: inout Set<Int>) -> Bool {
-                for argumentIndex in candidates[matcherIndex] {
-                    if excludedEdge?.matcher == matcherIndex,
-                        excludedEdge?.argument == argumentIndex
-                    {
-                        continue
-                    }
-                    guard visited.insert(argumentIndex).inserted else { continue }
-                    if let currentOwner = argumentOwners[argumentIndex] {
-                        guard assign(currentOwner, visited: &visited) else { continue }
-                    }
-                    argumentOwners[argumentIndex] = matcherIndex
-                    return true
-                }
-                return false
-            }
-
-            for matcherIndex in matchers.indices {
-                var visited = Set<Int>()
-                guard assign(matcherIndex, visited: &visited) else { return nil }
-            }
-
-            var assignment = [Int](repeating: -1, count: matchers.count)
-            for (argumentIndex, matcherIndex) in argumentOwners.enumerated() {
-                if let matcherIndex {
-                    assignment[matcherIndex] = argumentIndex
-                }
-            }
-            return assignment
-        }
-
-        guard let positions = completeAssignment() else { return nil }
-        for (matcherIndex, argumentIndex) in positions.enumerated() {
-            if completeAssignment(
-                excluding: (matcher: matcherIndex, argument: argumentIndex)
-            ) != nil {
-                return nil
-            }
-        }
-
-        var resolved = [ParameterMatcher?](repeating: nil, count: arguments.count)
-        for (matcher, argumentIndex) in zip(matchers, positions) {
-            resolved[argumentIndex] = matcher
-        }
-        for argumentIndex in arguments.indices where resolved[argumentIndex] == nil {
-            resolved[argumentIndex] = literalMatcher(for: arguments[argumentIndex])
-        }
-        return resolved.compactMap { $0 }
-    }
-
-    private func variadicMatchers(
-        from matchers: [ParameterMatcher],
-        arguments: [Any],
-        method: RuntimeMethod
-    ) -> [ParameterMatcher] {
-        guard arguments.count == method.arguments.count else { return matchers }
-
-        var sourceIndex = matchers.startIndex
-        var grouped: [ParameterMatcher] = []
-        for (argument, isVariadic) in zip(arguments, method.argumentIsVariadic) {
-            guard isVariadic else {
-                guard sourceIndex < matchers.endIndex else { return matchers }
-                grouped.append(matchers[sourceIndex])
-                sourceIndex += 1
-                continue
-            }
-
-            let elements = Mirror(reflecting: argument).children
-            let endIndex = sourceIndex + elements.count
-            guard endIndex <= matchers.endIndex else { return matchers }
-            grouped.append(
-                VariadicElementsMatcher(
-                    elements: Array(matchers[sourceIndex ..< endIndex])
-                )
-            )
-            sourceIndex = endIndex
-        }
-        return sourceIndex == matchers.endIndex ? grouped : matchers
     }
 
     private func recordingArgumentConventions(

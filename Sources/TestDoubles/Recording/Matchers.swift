@@ -8,87 +8,43 @@ import InternalRuntimeContract
 struct FunctionPlaceholderCalibration {}
 
 private final class MatcherRecording: @unchecked Sendable {
-    /// Matchers an `@autoclosure` argument formed when the forwarding
-    /// implementation evaluated it, after every eager argument.
-    private struct DeferredGroup {
-        let position: Int
-        let matchers: [ParameterMatcher]
-        let calibrations: [RuntimeArgumentCalibration]
-    }
-
     private let lock = NSLock()
-    private var storage: [ParameterMatcher] = []
-    private var calibrations: [RuntimeArgumentCalibration] = []
-    private var deferred: [DeferredGroup] = []
+    private var recording = RecordedArgumentMatchers()
 
     func append(_ matcher: ParameterMatcher) {
         lock.lock()
-        storage.append(matcher)
+        recording.eager.append(matcher)
         lock.unlock()
     }
 
     func appendCalibration<T>(_ placeholder: borrowing T) {
         lock.lock()
-        calibrations.append(RuntimeArgumentCalibration(placeholder: placeholder))
+        recording.calibrations.append(RuntimeArgumentCalibration(placeholder: placeholder))
         lock.unlock()
     }
 
     func currentCalibrations() -> [RuntimeArgumentCalibration] {
         lock.lock()
         defer { lock.unlock() }
-        return calibrations
+        return recording.calibrations
     }
 
     func takeMatchers() -> [ParameterMatcher] {
-        takeRecording().matchers
+        takeRecording().allMatchers
     }
 
-    func appendDeferred(
-        at position: Int,
-        matchers: [ParameterMatcher],
-        calibrations: [RuntimeArgumentCalibration]
-    ) {
+    func appendDeferred(at position: Int, matchers: [ParameterMatcher]) {
         lock.lock()
-        deferred.append(
-            DeferredGroup(position: position, matchers: matchers, calibrations: calibrations)
-        )
+        recording.deferred.append(.init(position: position, matchers: matchers))
         lock.unlock()
     }
 
-    func takeRecording(
-        argumentCount: Int? = nil
-    ) -> (matchers: [ParameterMatcher], calibrations: [RuntimeArgumentCalibration]) {
+    func takeRecording() -> RecordedArgumentMatchers {
         lock.lock()
         defer { lock.unlock() }
-        var matchers = storage
-        var recordedCalibrations = calibrations
-        let groups = deferred.sorted { $0.position < $1.position }
-        storage.removeAll(keepingCapacity: true)
-        calibrations.removeAll(keepingCapacity: true)
-        deferred.removeAll(keepingCapacity: true)
-        guard groups.isEmpty == false else { return (matchers, recordedCalibrations) }
-
-        let deferredCount = groups.reduce(0) { $0 + $1.matchers.count }
-        let everyArgumentHasOneMatcher =
-            matchers.count + deferredCount == argumentCount
-            && groups.allSatisfy { $0.matchers.count == 1 }
-        if everyArgumentHasOneMatcher {
-            // Positional matching: put each deferred matcher back at the
-            // argument it describes.
-            for group in groups where group.position <= matchers.count {
-                matchers.insert(contentsOf: group.matchers, at: group.position)
-            }
-        } else {
-            // Mixed literals: keep matchers paired with their calibrations so
-            // placeholder bytes can locate each deferred matcher's argument.
-            for group in groups {
-                matchers.append(contentsOf: group.matchers)
-            }
-        }
-        for group in groups {
-            recordedCalibrations.append(contentsOf: group.calibrations)
-        }
-        return (matchers, recordedCalibrations)
+        let result = recording
+        recording = RecordedArgumentMatchers()
+        return result
     }
 }
 
@@ -178,24 +134,10 @@ enum MatcherContext {
         return (result, recording.takeMatchers())
     }
 
-    /// Removes and returns the matchers formed since the previous captured
-    /// invocation. Argument evaluation completes before trampoline dispatch, so
-    /// all pending matchers belong to the invocation entering the recorder.
-    static func takeMatchers() -> [ParameterMatcher] {
-        activeRecording?.takeMatchers() ?? []
-    }
-
-    /// Removes and returns the matchers formed since the previous captured
-    /// invocation together with the concrete placeholder bytes Swift passed
-    /// to the requirement. The paired calibration is used only to prove a
-    /// unique argument position for mixed literal-and-matcher recordings.
-    static func takeRecording(
-        argumentCount: Int? = nil
-    ) -> (
-        matchers: [ParameterMatcher],
-        calibrations: [RuntimeArgumentCalibration]
-    ) {
-        activeRecording?.takeRecording(argumentCount: argumentCount) ?? ([], [])
+    /// Takes the eager matchers and their calibrations together with the
+    /// argument positions supplied by a compiled forwarder.
+    static func takeRecording() -> RecordedArgumentMatchers {
+        activeRecording?.takeRecording() ?? RecordedArgumentMatchers()
     }
 
     /// Evaluates a deferred argument and files the matchers it forms under
@@ -221,12 +163,7 @@ enum MatcherContext {
         } catch {
             preconditionFailure("[TestDoubles] Task-local matcher storage unexpectedly threw \(error).")
         }
-        let recording = nested.takeRecording()
-        parent.appendDeferred(
-            at: position,
-            matchers: recording.matchers,
-            calibrations: recording.calibrations
-        )
+        parent.appendDeferred(at: position, matchers: nested.takeMatchers())
         return value
     }
 
@@ -252,12 +189,7 @@ enum MatcherContext {
         } catch {
             preconditionFailure("[TestDoubles] Task-local matcher storage unexpectedly threw \(error).")
         }
-        let recording = nested.takeRecording()
-        parent.appendDeferred(
-            at: position,
-            matchers: recording.matchers,
-            calibrations: recording.calibrations
-        )
+        parent.appendDeferred(at: position, matchers: nested.takeMatchers())
         return value
     }
 }

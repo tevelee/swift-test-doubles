@@ -225,13 +225,14 @@ fallbacks; an earlier registration shadows any later one it overlaps with.
 For a literal-only recording, `Equatable` values use `==`, reference values
 (including optional references) use identity, and metatypes use equality. A
 value without one of those relations, such as a closure, must use a `Match`
-expression. Literals and `Match` expressions may be mixed when the recorded
-placeholder bytes prove one unique argument position for every matcher. If
-same-typed values make more than one assignment possible, recording stops with
-a rewrite hint instead of guessing. Use `Match.equal(_:)` or
-`Match.identical(to:)` for each pinned value to make an ambiguous call fully
-explicit. Variadic and deferred `@autoclosure` arguments retain their dedicated
-recording rules.
+expression. Literals and `Match` expressions may be mixed when each matcher
+has a unique argument position. A compiled conformer supplies the position of
+a matcher inside `deferredArgument(at:_:)`. The recorder uses placeholder
+bytes to locate the remaining matchers among the remaining arguments. If more
+than one assignment is possible, recording stops with a rewrite hint. Use
+`Match.equal(_:)` or `Match.identical(to:)` for each pinned value to make the
+call fully explicit. Variadic and deferred `@autoclosure` arguments retain
+their dedicated recording rules.
 
 ### Verification
 
