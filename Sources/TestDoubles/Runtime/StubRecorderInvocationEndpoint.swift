@@ -199,7 +199,11 @@ final class StubRecorderInvocationEndpoint: RuntimeInvocationEndpoint,
         }
     }
 
-    func recordingResult(at slot: Int) -> RuntimeRecordingResult {
+    func recordingResult(
+        at slot: Int,
+        returning type: Any.Type,
+        matchingArgument: Any?
+    ) -> RuntimeRecordingResult {
         let method = method(at: slot)
         if method.kind == .initializer || method.returnConvention == .selfType {
             return .payload
@@ -207,10 +211,17 @@ final class StubRecorderInvocationEndpoint: RuntimeInvocationEndpoint,
         if method.returnConvention == .optionalSelf {
             return .payload
         }
-        if let placeholder = RecordingReturnPlaceholderContext.box {
-            return .value(placeholder.value)
+        func opened<Result>(_ type: Result.Type) -> RuntimeRecordingResult {
+            guard
+                let value = RecordingReturnPlaceholderContext.value(
+                    for: type,
+                    method: method.name,
+                    matchingArgument: matchingArgument
+                )
+            else { return .unavailable }
+            return .value(value)
         }
-        return .synthesize
+        return _openExistential(type, do: opened)
     }
 
     private func runtimeBehavior(

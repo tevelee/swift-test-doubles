@@ -33,7 +33,7 @@ package enum RuntimeRecordingResult: @unchecked Sendable {
     case payload
     case nilPayload
     case value(Any)
-    case synthesize
+    case unavailable
 }
 
 /// An opaque generated-value payload, used only to preserve dynamic-`Self`
@@ -235,5 +235,11 @@ package protocol RuntimeInvocationEndpoint: AnyObject, Sendable {
         at slot: Int
     ) -> RuntimeDependentResult
 
-    func recordingResult(at slot: Int) -> RuntimeRecordingResult
+    /// Selects the temporary result for a recording. The runtime supplies the
+    /// resolved result type and any matching generic or existential argument.
+    func recordingResult(
+        at slot: Int,
+        returning type: Any.Type,
+        matchingArgument: Any?
+    ) -> RuntimeRecordingResult
 }

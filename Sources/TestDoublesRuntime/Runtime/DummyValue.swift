@@ -7,7 +7,7 @@ package enum DummyValue {
         _ type: T.Type = T.self,
         leafValue: PlaceholderLeafValue? = nil
     ) -> T? {
-        PlaceholderValue.make(type, includingDummyValues: true, leafValue: leafValue)
+        PlaceholderValue.make(type, policy: .dummy, leafValue: leafValue)
     }
 
     struct FunctionPlan {

@@ -24,19 +24,15 @@ enum RuntimeStubFactory {
         #endif
     }
 
-    /// Synthesizes a recording placeholder structurally. `leafValue` supplies
-    /// nested types that structural synthesis cannot initialize itself.
+    /// Synthesizes a recording value, preferring supplied leaves at each depth.
     static func makeRecordingPlaceholder<T>(
         for type: T.Type,
-        leafValue: ((Any.Type) -> Any?)? = nil
+        leafValue: @escaping (Any.Type) -> Any?
     ) -> T? {
         #if TESTDOUBLES_RUNTIME_STUBS
-            TestDoublesRuntime.RuntimeStubFactory.makeRecordingPlaceholder(
-                for: type,
-                leafValue: leafValue
-            )
+            TestDoublesRuntime.RuntimeStubFactory.makeRecordingPlaceholder(for: type, leafValue: leafValue)
         #else
-            sourceRecordingPlaceholder(for: type) ?? leafValue?(type) as? T
+            sourceRecordingPlaceholder(for: type)
         #endif
     }
 
@@ -190,27 +186,17 @@ enum RuntimeStubFactory {
             }
         }
 
-        /// Gives runtime recording the built-in placeholder catalog once,
-        /// before any runtime-generated double can record a call.
-        private static let recordingLeafValueInstallation: Void = {
-            TestDoublesRuntime.RuntimeStubFactory.installRecordingLeafValue { type in
-                RecordingPlaceholderResolver.leafValue(for: type)
-            }
-        }()
-
         static func prepareStub<P>(
             _ request: RuntimeStubPreparationRequest
         ) throws -> PreparedPlan<P> {
-            recordingLeafValueInstallation
-            return PreparedPlan(plan: try TestDoublesRuntime.RuntimeStubFactory.prepareStub(request))
+            PreparedPlan(plan: try TestDoublesRuntime.RuntimeStubFactory.prepareStub(request))
         }
 
         static func prepareStub<P>(
             discoveringFrom conformer: P,
             _ request: RuntimeStubPreparationRequest
         ) throws -> PreparedPlan<P> {
-            recordingLeafValueInstallation
-            return PreparedPlan(
+            PreparedPlan(
                 plan: try TestDoublesRuntime.RuntimeStubFactory.prepareStub(
                     discoveringFrom: conformer,
                     request
@@ -221,8 +207,7 @@ enum RuntimeStubFactory {
             to target: P,
             request: RuntimeStubPreparationRequest
         ) throws -> PreparedPlan<P> {
-            recordingLeafValueInstallation
-            return PreparedPlan(
+            PreparedPlan(
                 plan: try TestDoublesRuntime.RuntimeStubFactory.prepareForwardingStub(
                     to: target,
                     request: request
@@ -663,7 +648,11 @@ final class DummyInvocationEndpoint: RuntimeInvocationEndpoint,
         rejectInvocation(at: slot)
     }
 
-    func recordingResult(at slot: Int) -> RuntimeRecordingResult {
+    func recordingResult(
+        at slot: Int,
+        returning _: Any.Type,
+        matchingArgument _: Any?
+    ) -> RuntimeRecordingResult {
         rejectInvocation(at: slot)
     }
 

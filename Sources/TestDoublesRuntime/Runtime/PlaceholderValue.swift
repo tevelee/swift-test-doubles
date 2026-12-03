@@ -1,6 +1,5 @@
 import Echo
 import EchoRuntimeSupport
-import Foundation
 
 /// Supplies a complete value for a type that structural synthesis cannot
 /// initialize itself, such as a class or an opaque framework value.
@@ -11,17 +10,23 @@ package typealias PlaceholderLeafValue = (Any.Type) -> Any?
 
 /// Creates valid placeholder values for matcher recording and runtime fallback returns.
 package enum PlaceholderValue {
+    enum Policy {
+        case structural
+        case recording
+        case dummy
+    }
+
     /// Creates a placeholder of `type`, or returns `nil` when the type cannot be synthesized safely.
     package static func make<T>(
         _ type: T.Type = T.self,
         leafValue: PlaceholderLeafValue? = nil
     ) -> T? {
-        make(type, includingDummyValues: false, leafValue: leafValue)
+        make(type, policy: .structural, leafValue: leafValue)
     }
 
     static func make<T>(
         _ type: T.Type,
-        includingDummyValues: Bool,
+        policy: Policy,
         leafValue: PlaceholderLeafValue? = nil
     ) -> T? {
         let storage = ValueStorage.allocate(for: type)
@@ -30,7 +35,7 @@ package enum PlaceholderValue {
             let plan = initializationPlan(
                 for: type,
                 visited: &visited,
-                includingDummyValues: includingDummyValues,
+                policy: policy,
                 leafValue: leafValue
             )
         else {
@@ -45,62 +50,8 @@ package enum PlaceholderValue {
         execute(plan, at: storage)
         defer { storage.deallocate() }
 
-        // `initialize(type:at:)` constructs a valid `T`. Move that initialized
-        // value out so nontrivial ownership is transferred to the return value.
+        // Move the initialized value out so the caller owns nontrivial contents.
         return storage.assumingMemoryBound(to: T.self).move()
-    }
-
-    private static let recordingLeafLock = NSLock()
-    nonisolated(unsafe) private static var installedRecordingLeafValue: (@Sendable (Any.Type) -> Any?)?
-
-    /// Installs the supplier that runtime recording consults for nested
-    /// values structural synthesis cannot initialize, such as the semantic
-    /// target's built-in placeholder catalog.
-    package static func installRecordingLeafValue(
-        _ supplier: @escaping @Sendable (Any.Type) -> Any?
-    ) {
-        recordingLeafLock.withLock { installedRecordingLeafValue = supplier }
-    }
-
-    private static var recordingLeafValue: PlaceholderLeafValue? {
-        recordingLeafLock.lock()
-        let supplier = installedRecordingLeafValue
-        recordingLeafLock.unlock()
-        guard let supplier else { return nil }
-        return { type in supplier(type) }
-    }
-
-    /// Initializes a placeholder at `destination` when `type` can be synthesized safely.
-    package static func initialize(type: Any.Type, at destination: UnsafeMutableRawPointer) -> Bool {
-        var visited: Set<UInt> = []
-        guard
-            let plan = initializationPlan(
-                for: type,
-                visited: &visited,
-                includingDummyValues: false,
-                leafValue: recordingLeafValue
-            )
-        else {
-            return false
-        }
-        destination.initializeMemory(
-            as: UInt8.self,
-            repeating: 0,
-            count: ValueStorage.byteCount(for: type)
-        )
-        execute(plan, at: destination)
-        return true
-    }
-
-    /// Returns whether `type` can be initialized as a valid placeholder.
-    package static func canInitialize(type: Any.Type) -> Bool {
-        var visited: Set<UInt> = []
-        return initializationPlan(
-            for: type,
-            visited: &visited,
-            includingDummyValues: false,
-            leafValue: recordingLeafValue
-        ) != nil
     }
 
     private indirect enum InitializationPlan {
@@ -155,23 +106,30 @@ package enum PlaceholderValue {
     /// Builds the complete placeholder operation before any destination memory
     /// is initialized, so support checks and initialization cannot drift apart.
     ///
-    /// A type that structural synthesis rejects is offered to `leafValue`, at
-    /// every depth, before the whole plan fails.
+    /// Recording selects supplied leaves before inspecting their representation.
+    /// Dummy synthesis consults them only when it cannot construct its own value.
     private static func initializationPlan(
         for type: Any.Type,
         visited: inout Set<UInt>,
-        includingDummyValues: Bool,
+        policy: Policy,
         leafValue: PlaceholderLeafValue? = nil
     ) -> InitializationPlan? {
+        if policy == .recording, let value = leafValue?(type) {
+            return suppliedPlan(value, for: type)
+        }
         if let plan = structuralPlan(
             for: type,
             visited: &visited,
-            includingDummyValues: includingDummyValues,
+            policy: policy,
             leafValue: leafValue
         ) {
             return plan
         }
-        guard let leafValue, let value = leafValue(type) else { return nil }
+        guard policy != .recording, let value = leafValue?(type) else { return nil }
+        return suppliedPlan(value, for: type)
+    }
+
+    private static func suppliedPlan(_ value: Any, for type: Any.Type) -> InitializationPlan? {
         // The value is copied into storage laid out for `type`, so it must
         // cast to exactly that static type.
         func casts<Value>(_: Value.Type) -> Bool { value is Value }
@@ -182,20 +140,20 @@ package enum PlaceholderValue {
     private static func structuralPlan(
         for type: Any.Type,
         visited: inout Set<UInt>,
-        includingDummyValues: Bool,
+        policy: Policy,
         leafValue: PlaceholderLeafValue?
     ) -> InitializationPlan? {
         if let scalar = scalarInitialization(for: type) {
             return .scalar(scalar)
         }
-        if includingDummyValues, type == Any.self {
+        if policy != .structural, type == Any.self {
             return .opaqueExistential(.any)
         }
-        if includingDummyValues, type == AnyObject.self {
+        if policy != .structural, type == AnyObject.self {
             return .opaqueExistential(.anyObject)
         }
         let metadata = reflect(type)
-        if includingDummyValues,
+        if policy != .structural,
             let function = DummyValue.functionPlan(for: type)
         {
             return .dummyFunction(function)
@@ -213,7 +171,7 @@ package enum PlaceholderValue {
             if enumMetadata.descriptor.numEmptyCases > 0 {
                 return .emptyEnum(type)
             }
-            guard includingDummyValues else { return nil }
+            guard policy != .structural else { return nil }
 
             let key = UInt(bitPattern: enumMetadata.ptr)
             guard visited.insert(key).inserted else { return nil }
@@ -233,7 +191,7 @@ package enum PlaceholderValue {
                     let payload = initializationPlan(
                         for: payloadType,
                         visited: &visited,
-                        includingDummyValues: includingDummyValues,
+                        policy: policy,
                         leafValue: leafValue
                     )
                 else {
@@ -264,7 +222,7 @@ package enum PlaceholderValue {
                     let plan = initializationPlan(
                         for: element.type,
                         visited: &visited,
-                        includingDummyValues: includingDummyValues,
+                        policy: policy,
                         leafValue: leafValue
                     )
                 else {
@@ -314,7 +272,7 @@ package enum PlaceholderValue {
                 let plan = initializationPlan(
                     for: fieldType,
                     visited: &visited,
-                    includingDummyValues: includingDummyValues,
+                    policy: policy,
                     leafValue: leafValue
                 )
             else {

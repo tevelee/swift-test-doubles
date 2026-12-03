@@ -109,21 +109,12 @@ package enum RuntimeStubFactory {
     /// Synthesizes a source-level placeholder without exposing its runtime
     /// implementation type to the semantic target.
     ///
-    /// `leafValue` supplies types that structural synthesis cannot initialize,
-    /// at any depth.
+    /// The caller supplies registered and built-in values for nested types.
     package static func makeRecordingPlaceholder<T>(
         for type: T.Type,
-        leafValue: PlaceholderLeafValue? = nil
+        leafValue: @escaping PlaceholderLeafValue
     ) -> T? {
-        PlaceholderValue.make(type, leafValue: leafValue)
-    }
-
-    /// Installs the supplier runtime recording consults for nested values
-    /// structural synthesis cannot initialize.
-    package static func installRecordingLeafValue(
-        _ supplier: @escaping @Sendable (Any.Type) -> Any?
-    ) {
-        PlaceholderValue.installRecordingLeafValue(supplier)
+        PlaceholderValue.make(type, policy: .recording, leafValue: leafValue)
     }
 
     /// Whether `type` is an enum imported from C, such as an `NS_ENUM`.

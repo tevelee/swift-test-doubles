@@ -12,14 +12,8 @@ enum RecordingPlaceholderResolver {
     /// Recording only passes a placeholder to the requirement being described
     /// and discards whatever the recording closure returns, so neither value
     /// is ever used as real input or output.
-    static func make<Value>(_ type: Value.Type) -> Value? {
-        RecordingPlaceholderResolution().make(type)
-    }
-
-    /// Returns a registered, built-in, or composite value for `type` without
-    /// structural synthesis, for runtime recording to use at any depth.
-    static func leafValue(for type: Any.Type) -> Any? {
-        RecordingPlaceholderResolution().nestedLeafValue(type)
+    static func make<Value>(_ type: Value.Type, matchingArgument: Any? = nil) -> Value? {
+        RecordingPlaceholderResolution().make(type, matchingArgument: matchingArgument)
     }
 
     /// Returns a dummy-grade value, consulting registered and built-in
@@ -34,9 +28,12 @@ private final class RecordingPlaceholderResolution {
     private var resolving: Set<ObjectIdentifier> = []
 
     /// Resolves one value while preserving placeholder precedence at every depth.
-    func make<Value>(_ type: Value.Type) -> Value? {
+    func make<Value>(_ type: Value.Type, matchingArgument: Any? = nil) -> Value? {
         if let registered = Match.Placeholders.make(type) {
             return registered
+        }
+        if let matchingArgument, let value = matchingArgument as? Value {
+            return value
         }
 
         let identifier = ObjectIdentifier(type)
@@ -46,11 +43,9 @@ private final class RecordingPlaceholderResolution {
         if let leaf = leafValue(type) {
             return leaf
         }
-        let leafValue: (Any.Type) -> Any? = { [unowned self] nested in
+        return RuntimeStubFactory.makeRecordingPlaceholder(for: type) { [unowned self] nested in
             self.nestedLeafValue(nested)
         }
-        return RuntimeStubFactory.makeRecordingPlaceholder(for: type, leafValue: leafValue)
-            ?? RuntimeStubFactory.makeDummyValue(for: type, leafValue: leafValue)
     }
 
     func makeDummy<Value>(_ type: Value.Type) -> Value? {
@@ -72,15 +67,15 @@ private final class RecordingPlaceholderResolution {
         return nil
     }
 
-    /// Supplies a nested value that structural synthesis could not initialize.
-    func nestedLeafValue(_ type: Any.Type) -> Any? {
+    /// Supplies a registered, built-in, or composite leaf during structural synthesis.
+    private func nestedLeafValue(_ type: Any.Type) -> Any? {
         func open<Value>(_: Value.Type) -> Any? {
-            if let registered = Match.Placeholders.make(Value.self) {
-                return registered
-            }
             let identifier = ObjectIdentifier(Value.self)
             guard resolving.insert(identifier).inserted else { return nil }
             defer { resolving.remove(identifier) }
+            if let registered = Match.Placeholders.make(Value.self) {
+                return registered
+            }
             return leafValue(Value.self)
         }
         return _openExistential(type, do: open)

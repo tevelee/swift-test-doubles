@@ -72,7 +72,7 @@ import Testing
         )
         let endpoint = StubRecorderInvocationEndpoint(recorder: recorder)
 
-        if case .payload = endpoint.recordingResult(at: 0) {
+        if case .payload = endpoint.recordingResult(at: 0, returning: AnyObject.self, matchingArgument: nil) {
             #expect(Bool(true))
         } else {
             #expect(Bool(false))

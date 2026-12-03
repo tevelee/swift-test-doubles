@@ -2,7 +2,7 @@ struct ClosureFailureTransport<Failure: Error>: Error {
     let error: Failure
 }
 
-final class RecordingReturnPlaceholderBox: @unchecked Sendable {
+private final class RecordingReturnPlaceholderBox: @unchecked Sendable {
     let value: Any
 
     init<Value>(_ value: Value) {
@@ -13,15 +13,12 @@ final class RecordingReturnPlaceholderBox: @unchecked Sendable {
 enum RecordingReturnPlaceholderContext {
     @TaskLocal private static var current: RecordingReturnPlaceholderBox?
 
-    static var box: RecordingReturnPlaceholderBox? {
-        current
-    }
-
-    static func requiredValue<Result>(
+    static func value<Result>(
         for type: Result.Type,
-        method: String
-    ) -> Result {
-        if let box {
+        method: String,
+        matchingArgument: Any? = nil
+    ) -> Result? {
+        if let box = current {
             guard let value = box.value as? Result else {
                 fatalError(
                     "[TestDoubles] Recording placeholder for '\(method)' is "
@@ -30,7 +27,14 @@ enum RecordingReturnPlaceholderContext {
             }
             return value
         }
-        guard let placeholder = RecordingPlaceholderResolver.make(type) else {
+        return RecordingPlaceholderResolver.make(type, matchingArgument: matchingArgument)
+    }
+
+    static func requiredValue<Result>(
+        for type: Result.Type,
+        method: String
+    ) -> Result {
+        guard let placeholder = value(for: type, method: method) else {
             fatalError(
                 "[TestDoubles] Cannot synthesize a recording placeholder for \(type). "
                     + "Use the `returning:` placeholder overload of `when`/`verify`, or "

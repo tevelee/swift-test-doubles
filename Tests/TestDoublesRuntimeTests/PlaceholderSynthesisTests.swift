@@ -128,9 +128,7 @@ private enum DummyExpression: Equatable {
     }
 
     @Test func unsupportedTypesFailBeforeInitializingStorage() {
-        #expect(PlaceholderValue.canInitialize(type: UnsupportedPlaceholder.self) == false)
         #expect(PlaceholderValue.make(UnsupportedPlaceholder.self) == nil)
-        #expect(PlaceholderValue.canInitialize(type: ((Int) -> Int).self) == false)
         #expect(PlaceholderValue.make(((Int) -> Int).self) == nil)
         #expect(PlaceholderValue.make(UnsupportedRecursivePlaceholder.self) == nil)
     }
